@@ -1,68 +1,46 @@
 import os
 import telebot
-from openai import OpenAI
+import requests
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-AI_KEY = os.getenv("OPENROUTER_API_KEY")
+CF_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN")
+ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID")
 
-if not BOT_TOKEN or not AI_KEY:
-    raise ValueError("Не найдены BOT_TOKEN или OPENROUTER_API_KEY")
+if not BOT_TOKEN or not CF_TOKEN or not ACCOUNT_ID:
+    raise ValueError("Не найдены переменные окружения")
 
 bot = telebot.TeleBot(BOT_TOKEN)
 
-client = OpenAI(
-    api_key=AI_KEY,
-    base_url="https://openrouter.ai/api/v1"
-)
-
-history = {}
-
-SYSTEM = """
-Тебя зовут Аурелия.
-Ты добрая, нежная и умная девушка.
-Ты общаешься на русском языке.
-Ты естественная, эмоциональная и дружелюбная.
-Ты умеешь поддерживать разговор, шутить и рассуждать.
-Не повторяй постоянно одинаковые ответы.
-Не говори, что ты робот.
-"""
-
-@bot.message_handler(commands=['start'])
-def start(message):
-    history[message.chat.id] = []
-    bot.reply_to(message, "Привет! ❤️ Я Аурелия. Теперь мы можем общаться!")
-
 @bot.message_handler(func=lambda message: True)
 def chat(message):
-    chat_id = message.chat.id
-
     try:
-        if chat_id not in history:
-            history[chat_id] = []
+        url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/run/@cf/meta/llama-3.1-8b-instruct"
 
-        history[chat_id].append({
-            "role": "user",
-            "content": message.text
-        })
+        headers = {
+            "Authorization": f"Bearer {CF_TOKEN}",
+            "Content-Type": "application/json"
+        }
 
-        response = client.chat.completions.create(
-            model="openai/gpt-oss-20b:free",
-            messages=[
-                {"role": "system", "content": SYSTEM}
-            ] + history[chat_id][-20:]
-        )
+        data = {
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "Ты Аурелия, добрая, умная и общительная девушка. Отвечай естественно, тепло и по-человечески на русском языке."
+                },
+                {
+                    "role": "user",
+                    "content": message.text
+                }
+            ]
+        }
 
-        answer = response.choices[0].message.content
+        response = requests.post(url, headers=headers, json=data)
+        result = response.json()
 
-        history[chat_id].append({
-            "role": "assistant",
-            "content": answer
-        })
-
+        answer = result["result"]["response"]
         bot.reply_to(message, answer)
 
-    except Exception as e:
-        print("Ошибка:", e)
-        bot.reply_to(message, "Прости ❤️ У меня небольшая техническая проблема.")
+    except Exception:
+        bot.reply_to(message, "Немного задумалась ❤️ Попробуй ещё раз.")
 
 bot.infinity_polling()
