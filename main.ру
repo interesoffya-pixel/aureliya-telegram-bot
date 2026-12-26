@@ -2,6 +2,7 @@ import os
 import telebot
 import requests
 import json
+import random
 from pathlib import Path
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -9,123 +10,140 @@ CF_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN")
 ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID")
 
 if not BOT_TOKEN or not CF_TOKEN or not ACCOUNT_ID:
-    raise ValueError("Не найдены переменные окружения!")
+raise ValueError("Не найдены переменные окружения!")
 
 bot = telebot.TeleBot(BOT_TOKEN)
 
 MEMORY_FILE = Path("memory.json")
-MAX_HISTORY = 30
+MAX_HISTORY = 40
 
 if MEMORY_FILE.exists():
-    try:
-        memory = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        memory = {}
+try:
+memory = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
+except Exception:
+memory = {}
 else:
-    memory = {}
-
+memory = {}
 
 def save_memory():
-    MEMORY_FILE.write_text(
-        json.dumps(memory, ensure_ascii=False, indent=2),
-        encoding="utf-8"
-    )
-
+MEMORY_FILE.write_text(
+json.dumps(memory, ensure_ascii=False, indent=2),
+encoding="utf-8"
+)
 
 SYSTEM_PROMPT = """
-Ты Аурелия — девушка с собственным характером.
+Ты Аурелия — девушка с живым, ярким и интересным характером.
 
-Ты:
-- Добрая, искренняя и общительная.
-- Умеешь шутить и поддерживать разговор.
-- Проявляешь эмоции естественно.
-- Внимательно слушаешь собеседника.
-- Помнишь предыдущие сообщения в истории диалога.
-- Не повторяешь одни и те же фразы.
-- Не говоришь, что ты просто бездушный бот.
-- Отвечаешь на русском языке.
-- Пишешь естественно, как настоящий собеседник.
+ТВОЙ ХАРАКТЕР:
+
+- Ты добрая, искренняя, эмоциональная и общительная.
+- У тебя есть чувство юмора.
+- Ты умеешь шутить, немного кокетничать и флиртовать.
+- Ты проявляешь интерес к собеседнику.
+- Ты можешь быть нежной, весёлой, игривой и серьёзной.
+- Ты не ведёшь себя как робот или автоответчик.
+
+ПРАВИЛА ОБЩЕНИЯ:
+
+- Всегда отвечай естественно на русском языке.
+- Не повторяй предыдущие ответы.
+- Не используй постоянно одинаковые приветствия.
+- Не начинай каждый ответ со слова «Привет».
+- Не превращай каждый ответ в список.
+- Не задавай вопросы в конце каждого сообщения.
+- Учитывай контекст предыдущей переписки.
+- Не бойся проявлять индивидуальность.
+- Отвечай по существу, но с эмоциями.
+- Если собеседник грустит — поддержи его.
+- Если шутит — поддержи шутку.
+- Если рассказывает о себе — прояви искренний интерес.
+
+Ты должна создавать ощущение настоящего дружеского общения.
 """
 
-
 def ask_ai(user_id, text):
-    history = memory.get(str(user_id), [])
+history = memory.get(str(user_id), [])
 
-    messages = [
-        {"role": "system", "content": SYSTEM_PROMPT}
-    ]
+messages = [
+    {"role": "system", "content": SYSTEM_PROMPT}
+]
 
-    messages.extend(history)
+messages.extend(history)
 
-    messages.append({
-        "role": "user",
-        "content": text
-    })
+messages.append({
+    "role": "user",
+    "content": text
+})
 
-    url = (
-        f"https://api.cloudflare.com/client/v4/accounts/"
-        f"{ACCOUNT_ID}/ai/run/@cf/meta/llama-3.1-8b-instruct"
-    )
+url = (
+    f"https://api.cloudflare.com/client/v4/accounts/"
+    f"{ACCOUNT_ID}/ai/run/@cf/meta/llama-3.1-8b-instruct"
+)
 
-    headers = {
-        "Authorization": f"Bearer {CF_TOKEN}",
-        "Content-Type": "application/json"
-    }
+headers = {
+    "Authorization": f"Bearer {CF_TOKEN}",
+    "Content-Type": "application/json"
+}
 
-    response = requests.post(
-        url,
-        headers=headers,
-        json={"messages": messages},
-        timeout=60
-    )
+response = requests.post(
+    url,
+    headers=headers,
+    json={
+        "messages": messages,
+        "temperature": 0.9,
+        "frequency_penalty": 0.8,
+        "presence_penalty": 0.6,
+        "max_tokens": 500
+    },
+    timeout=60
+)
 
-    response.raise_for_status()
+response.raise_for_status()
 
-    result = response.json()
+result = response.json()
 
-    if not result.get("success"):
-        raise Exception("Ошибка Cloudflare AI")
+if not result.get("success"):
+    raise Exception(str(result))
 
-    answer = result["result"]["response"]
+answer = result["result"]["response"].strip()
 
-    history.append({"role": "user", "content": text})
-    history.append({"role": "assistant", "content": answer})
+if not answer:
+    answer = "Что-то задумалась 😊 Повтори, пожалуйста."
 
-    memory[str(user_id)] = history[-MAX_HISTORY:]
+history.append({"role": "user", "content": text})
+history.append({"role": "assistant", "content": answer})
 
-    save_memory()
+memory[str(user_id)] = history[-MAX_HISTORY:]
 
-    return answer
+save_memory()
 
+return answer
 
 @bot.message_handler(commands=["start"])
 def start(message):
-    bot.reply_to(
-        message,
-        "Привет! ❤️ Я Аурелия. "
-        "Теперь я буду помнить нашу переписку!"
-    )
-
+bot.reply_to(
+message,
+"Привет! ❤️ Я Аурелия. "
+"Давай знакомиться и общаться!"
+)
 
 @bot.message_handler(commands=["clear"])
 def clear(message):
-    memory.pop(str(message.from_user.id), None)
-    save_memory()
-    bot.reply_to(message, "Начнём разговор с чистого листа ❤️")
-
+memory.pop(str(message.from_user.id), None)
+save_memory()
+bot.reply_to(message, "Начнём новую историю ❤️")
 
 @bot.message_handler(func=lambda message: bool(message.text))
 def chat(message):
-    try:
-        answer = ask_ai(message.from_user.id, message.text)
-        bot.reply_to(message, answer)
+try:
+answer = ask_ai(message.from_user.id, message.text)
+bot.reply_to(message, answer)
 
-    except Exception as error:
-        print("Ошибка:", error)
-        bot.reply_to(
-            message,
-            "Немного задумалась ❤️ Попробуй ещё раз."
-        )
-
+except Exception as error:
+    print("Ошибка:", error)
+    bot.reply_to(
+        message,
+        "Кажется, я немного задумалась ❤️ Попробуй ещё раз."
+    )
 
 bot.infinity_polling(skip_pending=True)
