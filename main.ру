@@ -1,40 +1,67 @@
 import os
 import telebot
+from openai import OpenAI
 
-TOKEN = os.getenv("BOT_TOKEN")
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+AI_KEY = os.getenv("OPENROUTER_API_KEY")
 
-if not TOKEN:
-    raise ValueError("Не найден BOT_TOKEN")
+if not BOT_TOKEN or not AI_KEY:
+raise ValueError("Не найдены BOT_TOKEN или OPENROUTER_API_KEY")
 
-bot = telebot.TeleBot(TOKEN)
+bot = telebot.TeleBot(BOT_TOKEN)
 
+client = OpenAI(
+api_key=AI_KEY,
+base_url="https://openrouter.ai/api/v1"
+)
+
+history = {}
+
+SYSTEM = """
+Тебя зовут Аурелия.
+Ты добрая, нежная и умная девушка.
+Ты общаешься на русском языке.
+Ты естественная, эмоциональная и дружелюбная.
+Ты умеешь поддерживать разговор, шутить и рассуждать.
+Не повторяй постоянно одинаковые ответы.
+Не говори, что ты робот.
+"""
 
 @bot.message_handler(commands=['start'])
 def start(message):
-    bot.send_message(
-        message.chat.id,
-        "Привет! ❤️ Я Аурелия!\n\n"
-        "Я снова с тобой. Напиши мне, и мы начнём общаться!"
-    )
-
-
-@bot.message_handler(commands=['help'])
-def help_command(message):
-    bot.send_message(
-        message.chat.id,
-        "Я Аурелия ❤️\nПросто напиши мне сообщение."
-    )
-
+history[message.chat.id] = []
+bot.reply_to(message, "Привет! ❤️ Я Аурелия. Теперь мы можем общаться!")
 
 @bot.message_handler(func=lambda message: True)
-def reply(message):
-    bot.send_message(
-        message.chat.id,
-        "Я тебя слышу ❤️\n"
-        "Скоро я смогу отвечать тебе с помощью искусственного интеллекта."
+def chat(message):
+chat_id = message.chat.id
+
+try:
+    if chat_id not in history:
+        history[chat_id] = []
+
+    history[chat_id].append({
+        "role": "user",
+        "content": message.text
+    })
+
+    response = client.chat.completions.create(
+        model="openai/gpt-oss-20b:free",
+        messages=[
+            {"role": "system", "content": SYSTEM}
+        ] + history[chat_id][-20:]
     )
 
+    answer = response.choices[0].message.content
 
-print("Аурелия запущена!")
+    history[chat_id].append({
+        "role": "assistant",
+        "content": answer
+    })
+
+    bot.reply_to(message, answer)
+
+except Exception:
+    bot.reply_to(message, "Прости ❤️ У меня небольшая техническая проблема.")
 
 bot.infinity_polling()
