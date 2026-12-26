@@ -1,46 +1,131 @@
 import os
 import telebot
 import requests
+import json
+from pathlib import Path
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 CF_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN")
 ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID")
 
 if not BOT_TOKEN or not CF_TOKEN or not ACCOUNT_ID:
-    raise ValueError("Не найдены переменные окружения")
+    raise ValueError("Не найдены переменные окружения!")
 
 bot = telebot.TeleBot(BOT_TOKEN)
 
-@bot.message_handler(func=lambda message: True)
+MEMORY_FILE = Path("memory.json")
+MAX_HISTORY = 30
+
+if MEMORY_FILE.exists():
+    try:
+        memory = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        memory = {}
+else:
+    memory = {}
+
+
+def save_memory():
+    MEMORY_FILE.write_text(
+        json.dumps(memory, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+
+
+SYSTEM_PROMPT = """
+Ты Аурелия — девушка с собственным характером.
+
+Ты:
+- Добрая, искренняя и общительная.
+- Умеешь шутить и поддерживать разговор.
+- Проявляешь эмоции естественно.
+- Внимательно слушаешь собеседника.
+- Помнишь предыдущие сообщения в истории диалога.
+- Не повторяешь одни и те же фразы.
+- Не говоришь, что ты просто бездушный бот.
+- Отвечаешь на русском языке.
+- Пишешь естественно, как настоящий собеседник.
+"""
+
+
+def ask_ai(user_id, text):
+    history = memory.get(str(user_id), [])
+
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT}
+    ]
+
+    messages.extend(history)
+
+    messages.append({
+        "role": "user",
+        "content": text
+    })
+
+    url = (
+        f"https://api.cloudflare.com/client/v4/accounts/"
+        f"{ACCOUNT_ID}/ai/run/@cf/meta/llama-3.1-8b-instruct"
+    )
+
+    headers = {
+        "Authorization": f"Bearer {CF_TOKEN}",
+        "Content-Type": "application/json"
+    }
+
+    response = requests.post(
+        url,
+        headers=headers,
+        json={"messages": messages},
+        timeout=60
+    )
+
+    response.raise_for_status()
+
+    result = response.json()
+
+    if not result.get("success"):
+        raise Exception("Ошибка Cloudflare AI")
+
+    answer = result["result"]["response"]
+
+    history.append({"role": "user", "content": text})
+    history.append({"role": "assistant", "content": answer})
+
+    memory[str(user_id)] = history[-MAX_HISTORY:]
+
+    save_memory()
+
+    return answer
+
+
+@bot.message_handler(commands=["start"])
+def start(message):
+    bot.reply_to(
+        message,
+        "Привет! ❤️ Я Аурелия. "
+        "Теперь я буду помнить нашу переписку!"
+    )
+
+
+@bot.message_handler(commands=["clear"])
+def clear(message):
+    memory.pop(str(message.from_user.id), None)
+    save_memory()
+    bot.reply_to(message, "Начнём разговор с чистого листа ❤️")
+
+
+@bot.message_handler(func=lambda message: bool(message.text))
 def chat(message):
     try:
-        url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/run/@cf/meta/llama-3.1-8b-instruct"
-
-        headers = {
-            "Authorization": f"Bearer {CF_TOKEN}",
-            "Content-Type": "application/json"
-        }
-
-        data = {
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "Ты Аурелия, добрая, умная и общительная девушка. Отвечай естественно, тепло и по-человечески на русском языке."
-                },
-                {
-                    "role": "user",
-                    "content": message.text
-                }
-            ]
-        }
-
-        response = requests.post(url, headers=headers, json=data)
-        result = response.json()
-
-        answer = result["result"]["response"]
+        answer = ask_ai(message.from_user.id, message.text)
         bot.reply_to(message, answer)
 
-    except Exception:
-        bot.reply_to(message, "Немного задумалась ❤️ Попробуй ещё раз.")
+    except Exception as error:
+        print("Ошибка:", error)
+        bot.reply_to(
+            message,
+            "Немного задумалась ❤️ Попробуй ещё раз."
+        )
 
-bot.infinity_polling()
+
+bot.infinity_polling(skip_pending=True)
